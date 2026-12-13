@@ -16,7 +16,7 @@ process.on('unhandledRejection', (err) => {
 
 const PREFIX = '.';
 // رقم احتياطي في حال لم تضف متغير PHONE_NUMBER في موقع Render
-const DEFAULT_PHONE_NUMBER = '22200000000';
+const DEFAULT_PHONE_NUMBER = '22230471912';
 
 // تشغيل خادم HTTP خفيف لكي يلتقط Render المنفذ ولا يظهر Port scan timeout
 const PORT = process.env.PORT || 3000;
