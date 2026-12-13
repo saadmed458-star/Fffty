@@ -1,3 +1,4 @@
+import http from 'http';
 import makeWASocket, {
   useMultiFileAuthState,
   DisconnectReason,
@@ -14,10 +15,18 @@ process.on('unhandledRejection', (err) => {
 });
 
 const PREFIX = '.';
-// رقم احتياطي في حال لم تضف متغير PHONE_NUMBER في الموقع
+// رقم احتياطي في حال لم تضف متغير PHONE_NUMBER في موقع Render
 const DEFAULT_PHONE_NUMBER = '22200000000';
 
-// يأخذ الرقم من متغير البيئة في Render أولاً، وإذا لم يوجد يستخدم الرقم الافتراضي
+// تشغيل خادم HTTP خفيف لكي يلتقط Render المنفذ ولا يظهر Port scan timeout
+const PORT = process.env.PORT || 3000;
+http.createServer((req, res) => {
+  res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+  res.end('Bot server is running');
+}).listen(PORT, () => {
+  console.log(`HTTP server listening on port ${PORT}`);
+});
+
 function getTargetPhoneNumber() {
   const rawNumber = process.env.PHONE_NUMBER || DEFAULT_PHONE_NUMBER;
   return String(rawNumber).replace(/[^0-9]/g, '');
@@ -49,7 +58,8 @@ async function startBot() {
         try {
           const cleanNumber = getTargetPhoneNumber();
           if (!cleanNumber || cleanNumber.length < 7) {
-            console.log('⚠️ الرجاء ضبط متغير PHONE_NUMBER في إعدادات الموقع أو في DEFAULT_PHONE_NUMBER بصيغة دولية صحيحة.');
+            console.log('⚠️ اضبط PHONE_NUMBER في متغيرات البيئة في Render أو في DEFAULT_PHONE_NUMBER.');
+            pairingRequested = false;
             return;
           }
 
@@ -63,7 +73,7 @@ async function startBot() {
           console.log('تعذر طلب كود الربط:', errMsg);
           if (errMsg.includes('rate-overlimit')) {
             pairingBlocked = true;
-            console.log('⏳ واتساب أوقف طلب الكود مؤقتاً (rate-overlimit). تم إيقاف التكرار مؤقتاً، انتظر فترة ثم أعد النشر.');
+            console.log('⏳ تم إيقاف طلب الكود مؤقتاً بسبب rate-overlimit حتى لا يزيد التقييد. أعد النشر بعد فترة تهدئة أو جرّب رقماً آخر.');
           } else {
             pairingRequested = false;
           }
@@ -81,7 +91,7 @@ async function startBot() {
     } else if (connection === 'open') {
       pairingRequested = false;
       pairingBlocked = false;
-      console.log('Bot is online!');
+      console.log('✅ Bot is online!');
     }
   });
 
