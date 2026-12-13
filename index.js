@@ -3,7 +3,7 @@ import pino from 'pino';
 
 const PREFIX = '.';
 // ضع الرقم الدولي بدون (+) أو مسافات أو أصفار بادئة، مثال: '22212345678'
-const PHONE_NUMBER = '22200000000';
+const PHONE_NUMBER = '22230471912';
 
 async function startBot() {
   const { state, saveCreds } = await useMultiFileAuthState('./auth_session');
