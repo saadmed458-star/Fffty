@@ -1,6 +1,14 @@
 import makeWASocket, { useMultiFileAuthState, DisconnectReason } from '@whiskeysockets/baileys';
 import pino from 'pino';
 
+process.on('uncaughtException', (err) => {
+  console.log('Uncaught Exception:', err?.message || err);
+});
+
+process.on('unhandledRejection', (err) => {
+  console.log('Unhandled Rejection:', err?.message || err);
+});
+
 const PREFIX = '.';
 // ضع الرقم الدولي بدون (+) أو مسافات أو أصفار بادئة، مثال: '22212345678'
 const PHONE_NUMBER = '22230471912';
@@ -21,6 +29,10 @@ async function startBot() {
     setTimeout(async () => {
       try {
         const cleanNumber = PHONE_NUMBER.replace(/[^0-9]/g, '');
+        if (!cleanNumber || cleanNumber.length < 7) {
+          console.log('⚠️ الرجاء تعديل PHONE_NUMBER في index.js إلى رقم صحيح بالصيغة الدولية.');
+          return;
+        }
         const code = await sock.requestPairingCode(cleanNumber);
         console.log('====================================');
         console.log('كود الربط (Pairing Code):', code);
@@ -34,8 +46,8 @@ async function startBot() {
   sock.ev.on('connection.update', ({ connection, lastDisconnect }) => {
     if (connection === 'close') {
       const statusCode = lastDisconnect?.error?.output?.statusCode;
-      if (code !== DisconnectReason.loggedOut) {
-        startBot();
+      if (statusCode !== DisconnectReason.loggedOut) {
+        setTimeout(() => startBot(), 5000);
       } else {
         console.log('تم تسجيل الخروج من الجلسة.');
       }
