@@ -14,10 +14,17 @@ process.on('unhandledRejection', (err) => {
 });
 
 const PREFIX = '.';
-// ضع الرقم الدولي بدون (+) أو مسافات أو أصفار بادئة، مثال: '22212345678'
-const PHONE_NUMBER = '22230471912';
+// رقم احتياطي في حال لم تضف متغير PHONE_NUMBER في الموقع
+const DEFAULT_PHONE_NUMBER = '22200000000';
+
+// يأخذ الرقم من متغير البيئة في Render أولاً، وإذا لم يوجد يستخدم الرقم الافتراضي
+function getTargetPhoneNumber() {
+  const rawNumber = process.env.PHONE_NUMBER || DEFAULT_PHONE_NUMBER;
+  return String(rawNumber).replace(/[^0-9]/g, '');
+}
 
 let pairingRequested = false;
+let pairingBlocked = false;
 
 async function startBot() {
   const { state, saveCreds } = await useMultiFileAuthState('./auth_session');
@@ -36,24 +43,32 @@ async function startBot() {
   sock.ev.on('creds.update', saveCreds);
 
   sock.ev.on('connection.update', async ({ connection, lastDisconnect, qr }) => {
-    if ((qr || connection === 'connecting') && !sock.authState.creds.registered && !pairingRequested) {
+    if ((qr || connection === 'connecting') && !sock.authState.creds.registered && !pairingRequested && !pairingBlocked) {
       pairingRequested = true;
       setTimeout(async () => {
         try {
-          const cleanNumber = PHONE_NUMBER.replace(/[^0-9]/g, '');
+          const cleanNumber = getTargetPhoneNumber();
           if (!cleanNumber || cleanNumber.length < 7) {
-            console.log('⚠️ الرجاء تعديل PHONE_NUMBER في index.js إلى رقم صحيح بالصيغة الدولية.');
+            console.log('⚠️ الرجاء ضبط متغير PHONE_NUMBER في إعدادات الموقع أو في DEFAULT_PHONE_NUMBER بصيغة دولية صحيحة.');
             return;
           }
+
+          console.log('جاري طلب كود الربط للرقم:', cleanNumber);
           const pairingCode = await sock.requestPairingCode(cleanNumber);
           console.log('====================================');
           console.log('كود الربط (Pairing Code):', pairingCode);
           console.log('====================================');
         } catch (err) {
-          pairingRequested = false;
-          console.log('تعذر طلب كود الربط:', err?.message || err);
+          const errMsg = String(err?.message || err);
+          console.log('تعذر طلب كود الربط:', errMsg);
+          if (errMsg.includes('rate-overlimit')) {
+            pairingBlocked = true;
+            console.log('⏳ واتساب أوقف طلب الكود مؤقتاً (rate-overlimit). تم إيقاف التكرار مؤقتاً، انتظر فترة ثم أعد النشر.');
+          } else {
+            pairingRequested = false;
+          }
         }
-      }, 2500);
+      }, 3000);
     }
 
     if (connection === 'close') {
@@ -65,6 +80,7 @@ async function startBot() {
       }
     } else if (connection === 'open') {
       pairingRequested = false;
+      pairingBlocked = false;
       console.log('Bot is online!');
     }
   });
@@ -79,6 +95,7 @@ async function startBot() {
     const text =
       msg.message.conversation ||
       msg.message.extendedTextMessage?.text ||
+      msg.message.imageMessage?.caption ||
       '';
 
     if (!text.startsWith(PREFIX)) return;
