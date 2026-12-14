@@ -1,4 +1,7 @@
+import fs from 'fs';
+import path from 'path';
 import http from 'http';
+import { pathToFileURL } from 'url';
 import makeWASocket, {
   useMultiFileAuthState,
   DisconnectReason,
@@ -14,11 +17,10 @@ process.on('unhandledRejection', (err) => {
   console.log('Unhandled Rejection:', err?.message || err);
 });
 
-const PREFIX = '.';
-// رقم احتياطي في حال لم تضف متغير PHONE_NUMBER في موقع Render
+const PREFIX = (process.env.PREFIX || '.').trim();
 const DEFAULT_PHONE_NUMBER = '22230471912';
+const COMMANDS_DIR = path.resolve('./commands');
 
-// تشغيل خادم HTTP خفيف لكي يلتقط Render المنفذ ولا يظهر Port scan timeout
 const PORT = process.env.PORT || 3000;
 http.createServer((req, res) => {
   res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -32,10 +34,52 @@ function getTargetPhoneNumber() {
   return String(rawNumber).replace(/[^0-9]/g, '');
 }
 
+function extractMessageText(msg) {
+  const m = msg?.message;
+  if (!m) return '';
+  return (
+    m.conversation ||
+    m.extendedTextMessage?.text ||
+    m.imageMessage?.caption ||
+    m.videoMessage?.caption ||
+    ''
+  );
+}
+
+// تحميل جميع ملفات الأوامر من مجلد commands
+async function loadCommands() {
+  const commands = new Map();
+
+  if (!fs.existsSync(COMMANDS_DIR)) {
+    fs.mkdirSync(COMMANDS_DIR, { recursive: true });
+    console.log('تم إنشاء مجلد commands تلقائياً.');
+    return commands;
+  }
+
+  const files = fs
+    .readdirSync(COMMANDS_DIR)
+    .filter((file) => file.endsWith('.js'));
+
+  for (const file of files) {
+    const filePath = path.join(COMMANDS_DIR, file);
+    const fileUrl = `${pathToFileURL(filePath).href}?update=${Date.now()}`;
+    const mod = await import(fileUrl);
+    const cmd = mod.default;
+
+    if (cmd?.name && typeof cmd?.execute === 'function') {
+      commands.set(cmd.name.toLowerCase(), cmd);
+      console.log(`تم تحميل الأمر: ${PREFIX}${cmd.name} (${file})`);
+    }
+  }
+
+  return commands;
+}
+
 let pairingRequested = false;
 let pairingBlocked = false;
 
 async function startBot() {
+  const commands = await loadCommands();
   const { state, saveCreds } = await useMultiFileAuthState('./auth_session');
   const { version } = await fetchLatestBaileysVersion();
 
@@ -73,7 +117,7 @@ async function startBot() {
           console.log('تعذر طلب كود الربط:', errMsg);
           if (errMsg.includes('rate-overlimit')) {
             pairingBlocked = true;
-            console.log('⏳ تم إيقاف طلب الكود مؤقتاً بسبب rate-overlimit حتى لا يزيد التقييد. أعد النشر بعد فترة تهدئة أو جرّب رقماً آخر.');
+            console.log('⏳ تم إيقاف طلب الكود مؤقتاً بسبب rate-overlimit.');
           } else {
             pairingRequested = false;
           }
@@ -83,6 +127,7 @@ async function startBot() {
 
     if (connection === 'close') {
       const statusCode = lastDisconnect?.error?.output?.statusCode;
+      console.log('حالة انقطاع الاتصال:', statusCode || 'غير معروف');
       if (statusCode !== DisconnectReason.loggedOut) {
         setTimeout(() => startBot(), 5000);
       } else {
@@ -100,37 +145,33 @@ async function startBot() {
     const msg = messages[0];
     if (!msg?.message || msg.key?.fromMe) return;
 
+    const text = extractMessageText(msg).trim();
+    if (!PREFIX || !text.startsWith(PREFIX)) return;
+
+    const afterPrefix = text.slice(PREFIX.length).trim();
+    if (!afterPrefix) return;
+
+    const parts = afterPrefix.split(/\s+/);
+    const commandName = parts[0].toLowerCase();
+    const args = parts.slice(1);
+
+    const cmd = commands.get(commandName);
+    if (!cmd) return;
+
     const jid = msg.key.remoteJid;
     const senderName = msg.pushName || 'مستخدم';
-    const text =
-      msg.message.conversation ||
-      msg.message.extendedTextMessage?.text ||
-      msg.message.imageMessage?.caption ||
-      '';
 
-    if (!text.startsWith(PREFIX)) return;
-
-    const command = text.slice(PREFIX.length).trim().split(/\s+/)[0].toLowerCase();
-
-    if (command === 'ping') {
-      await sock.sendMessage(jid, { text: 'شغال يا بطل ✅' });
-    }
-
-    if (command === 'menu') {
-      const uptimeSec = Math.floor(process.uptime());
-      const mins = Math.floor(uptimeSec / 60);
-      const secs = uptimeSec % 60;
-
-      const menuText = [
-        `// welcome to My Bot`,
-        `• المستخدم: ${senderName}`,
-        `• البادئة: ${PREFIX}`,
-        `• وقت التشغيل: ${mins}د ${secs}ث`,
-        ``,
-        `جرب تكتب: ${PREFIX}ping`
-      ].join('\n');
-
-      await sock.sendMessage(jid, { text: menuText });
+    try {
+      console.log(`تنفيذ الأمر [${PREFIX}${commandName}] من: ${jid}`);
+      await cmd.execute(sock, msg, {
+        jid,
+        senderName,
+        args,
+        prefix: PREFIX,
+        commands
+      });
+    } catch (err) {
+      console.log(`خطأ أثناء تنفيذ الأمر [${commandName}]:`, err?.message || err);
     }
   });
 }
